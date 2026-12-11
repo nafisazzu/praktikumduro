@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Supabase credentials (tiap anggota membuat .env sendiri dari .env.example)
+.env

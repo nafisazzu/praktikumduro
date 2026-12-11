@@ -1,14 +1,30 @@
 import { useEffect, useState } from "react";
-import { View, Text, TextInput, ScrollView, Pressable } from "react-native";
+import {
+  View,
+  Text,
+  TextInput,
+  ScrollView,
+  Pressable,
+  ActivityIndicator,
+  Modal,
+} from "react-native";
+import { Image } from "expo-image";
+import * as Haptics from "expo-haptics";
+import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useTransaksi } from "../context/TransaksiContext";
+import { useAuth } from "../context/AuthContext";
 import { formatRupiah } from "../utils/hitung";
-import { styles } from "../styles/styles";
-import { JenisTransaksi } from "../types/transaksi";
+import { ambilLokasi, formatKoordinat } from "../utils/lokasi";
+import { unggahNota } from "../services/notaService";
+import KameraNota from "../components/KameraNota";
+import { styles, warna } from "../styles/styles";
+import { JenisTransaksi, TitikLokasi } from "../types/transaksi";
 
 export default function TambahTransaksi() {
   const router = useRouter();
   const { tambahTransaksi } = useTransaksi();
+  const { user } = useAuth();
 
   const [namaBarang, setNamaBarang] = useState<string>("");
   const [jumlah, setJumlah] = useState<string>("");
@@ -17,6 +33,13 @@ export default function TambahTransaksi() {
   const [jenis, setJenis] = useState<JenisTransaksi>("penjualan");
   const [catatan, setCatatan] = useState<string>("");
   const [error, setError] = useState<string>("");
+  const [menyimpan, setMenyimpan] = useState<boolean>(false);
+
+  // ---- Modul 5: device access ----
+  const [lokasi, setLokasi] = useState<TitikLokasi | null>(null); // hasil GPS
+  const [mengambilLokasi, setMengambilLokasi] = useState<boolean>(false);
+  const [fotoUri, setFotoUri] = useState<string | null>(null); // alamat file foto di HP
+  const [kameraTerbuka, setKameraTerbuka] = useState<boolean>(false);
 
   // Pesan error dihapus setiap kali pengguna mengubah isian utama
   useEffect(() => {
@@ -25,24 +48,65 @@ export default function TambahTransaksi() {
 
   const total = (Number(jumlah) || 0) * (Number(hargaSatuan) || 0);
 
-  const handleSimpan = () => {
+  // Tombol "Tandai lokasi": minta izin -> baca GPS -> simpan ke state
+  const handleAmbilLokasi = async () => {
+    setMengambilLokasi(true);
+    setError("");
+    try {
+      setLokasi(await ambilLokasi());
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal membaca lokasi.");
+    } finally {
+      setMengambilLokasi(false);
+    }
+  };
+
+  // Dipanggil KameraNota setelah foto diambil: simpan uri lalu tutup kamera
+  const handleFotoDiambil = (uri: string) => {
+    setFotoUri(uri);
+    setKameraTerbuka(false);
+  };
+
+  const handleSimpan = async () => {
+    if (menyimpan) return; // cegah klik ganda
     if (namaBarang.trim() === "" || !(Number(jumlah) > 0) || !(Number(hargaSatuan) > 0)) {
       setError("Nama barang, jumlah, dan harga satuan harus diisi dengan benar.");
       return;
     }
 
-    tambahTransaksi({
-      tanggal: new Date().toISOString().slice(0, 10),
-      namaBarang: namaBarang.trim(),
-      jumlah: Number(jumlah),
-      satuan: satuan.trim() || "pcs",
-      hargaSatuan: Number(hargaSatuan),
-      jenis,
-      catatan: catatan.trim() || undefined,
-    });
+    setMenyimpan(true);
+    try {
+      // 1) Jika ada foto nota, unggah dulu ke Supabase Storage -> dapat path-nya
+      let fotoNota: string | undefined;
+      if (fotoUri && user) {
+        fotoNota = await unggahNota(user.id, fotoUri);
+      }
 
-    // back: kembali ke halaman utama yang ada di bawah stack
-    router.back();
+      // 2) INSERT ke Supabase (user_id diisi dari user yang login di dalam context)
+      await tambahTransaksi({
+        tanggal: new Date().toISOString().slice(0, 10),
+        namaBarang: namaBarang.trim(),
+        jumlah: Number(jumlah),
+        satuan: satuan.trim() || "pcs",
+        hargaSatuan: Number(hargaSatuan),
+        jenis,
+        catatan: catatan.trim() || undefined,
+        latitude: lokasi?.latitude,
+        longitude: lokasi?.longitude,
+        akurasi: lokasi?.akurasi,
+        fotoNota,
+      });
+
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // back: kembali ke halaman utama yang ada di bawah stack
+      router.back();
+    } catch (err) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setError(err instanceof Error ? err.message : "Gagal menyimpan transaksi.");
+    } finally {
+      setMenyimpan(false);
+    }
   };
 
   return (
@@ -108,15 +172,81 @@ export default function TambahTransaksi() {
         onChangeText={setCatatan}
       />
 
+      {/* ---------- Modul 5: LOKASI (expo-location) ---------- */}
+      <Text style={styles.label}>Lokasi transaksi (opsional)</Text>
+      {lokasi ? (
+        <View style={styles.kartuDetail}>
+          <Text style={styles.nilaiDetail}>{formatKoordinat(lokasi.latitude, lokasi.longitude)}</Text>
+          <Text style={styles.labelDetail}>Akurasi ± {Math.round(lokasi.akurasi)} meter</Text>
+          <Pressable onPress={() => setLokasi(null)} style={{ marginTop: 8 }}>
+            <Text style={{ color: warna.merah, fontWeight: "bold" }}>Hapus lokasi</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable
+          style={[styles.tombolSekunder, { marginTop: 0 }]}
+          onPress={handleAmbilLokasi}
+          disabled={mengambilLokasi}
+        >
+          {mengambilLokasi ? (
+            <ActivityIndicator color={warna.utama} />
+          ) : (
+            <Text style={styles.teksTombolSekunder}>
+              <Ionicons name="location" size={15} /> Tandai lokasi saat ini
+            </Text>
+          )}
+        </Pressable>
+      )}
+
+      {/* ---------- Modul 5: FOTO NOTA (expo-camera) ---------- */}
+      <Text style={styles.label}>Foto nota (opsional)</Text>
+      {fotoUri ? (
+        <View>
+          <Image source={{ uri: fotoUri }} style={styles.gambarDetail} contentFit="cover" />
+          <Pressable onPress={() => setFotoUri(null)} style={{ marginTop: 8 }}>
+            <Text style={{ color: warna.merah, fontWeight: "bold" }}>Hapus foto</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable
+          style={[styles.tombolSekunder, { marginTop: 0 }]}
+          onPress={() => setKameraTerbuka(true)}
+        >
+          <Text style={styles.teksTombolSekunder}>
+            <Ionicons name="camera" size={15} /> Ambil foto nota
+          </Text>
+        </Pressable>
+      )}
+
       <Text style={styles.totalPreview}>Total: {formatRupiah(total)}</Text>
       {error !== "" && <Text style={styles.pesanError}>{error}</Text>}
 
-      <Pressable style={styles.tombolUtama} onPress={handleSimpan}>
-        <Text style={styles.teksTombolUtama}>Simpan</Text>
+      <Pressable
+        style={[styles.tombolUtama, menyimpan && { opacity: 0.6 }]}
+        onPress={handleSimpan}
+        disabled={menyimpan}
+      >
+        {menyimpan ? (
+          <ActivityIndicator color={warna.putih} />
+        ) : (
+          <Text style={styles.teksTombolUtama}>Simpan</Text>
+        )}
       </Pressable>
       <Pressable style={styles.tombolSekunder} onPress={() => router.back()}>
         <Text style={styles.teksTombolSekunder}>Batal</Text>
       </Pressable>
+
+      {/* Kamera tampil layar penuh di atas form saat kameraTerbuka = true */}
+      <Modal
+        visible={kameraTerbuka}
+        animationType="slide"
+        onRequestClose={() => setKameraTerbuka(false)}
+      >
+        <KameraNota
+          onFotoDiambil={handleFotoDiambil}
+          onTutup={() => setKameraTerbuka(false)}
+        />
+      </Modal>
     </ScrollView>
   );
 }

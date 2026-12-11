@@ -15,6 +15,19 @@ export interface Transaksi {
   hargaSatuan: number;
   jenis: JenisTransaksi;
   catatan?: string; // tanda "?" -> opsional, boleh ada boleh tidak
+
+  // ---- Modul 5 (Device Access) ----
+  latitude?: number; // dari expo-location, opsional
+  longitude?: number;
+  akurasi?: number; // ketelitian GPS dalam meter
+  fotoNota?: string; // path file di Supabase Storage (bucket "nota"), bukan URL
+}
+
+// Hasil membaca GPS (dipakai di form tambah transaksi)
+export interface TitikLokasi {
+  latitude: number;
+  longitude: number;
+  akurasi: number;
 }
 
 // Interface untuk hasil perhitungan ringkasan

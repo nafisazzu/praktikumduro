@@ -2,13 +2,17 @@
 // HALAMAN UTAMA MyDuro - Riwayat Transaksi
 // =============================================
 import { useMemo, useState } from "react";
-import { View, Text, ScrollView, Pressable, ActivityIndicator } from "react-native";
+import { View, Text, ScrollView, Pressable, ActivityIndicator, RefreshControl } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import { eksporCsv } from "../utils/ekspor";
 import { hitungRingkasan, formatRupiah } from "../utils/hitung";
 import { styles, warna } from "../styles/styles";
 import { JenisTransaksi } from "../types/transaksi";
 import { useTransaksi } from "../context/TransaksiContext";
+import { useAuth } from "../context/AuthContext";
+import ErrorMessage from "../components/ErrorMessage";
 import TransaksiCard from "../components/TransaksiCard";
 
 type Filter = "semua" | JenisTransaksi;
@@ -16,8 +20,34 @@ const OPSI_FILTER: Filter[] = ["semua", "penjualan", "pembelian"];
 
 export default function Index() {
   const router = useRouter();
-  const { daftar, loading } = useTransaksi();
+  const { daftar, loading, error, muatUlang } = useTransaksi();
+  const { user, namaToko, signOut } = useAuth();
   const [filter, setFilter] = useState<Filter>("semua");
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  // Pull-to-refresh: tarik layar ke bawah untuk mengambil data terbaru dari Supabase
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await muatUlang();
+    setRefreshing(false);
+  };
+
+  // Modul 5: ekspor daftar yang sedang tampil (sesuai filter) ke file CSV lalu dibagikan
+  const [mengekspor, setMengekspor] = useState<boolean>(false);
+  const [pesanEkspor, setPesanEkspor] = useState<string>("");
+
+  const handleEkspor = async () => {
+    setMengekspor(true);
+    setPesanEkspor("");
+    try {
+      await eksporCsv(daftarTampil);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (err) {
+      setPesanEkspor(err instanceof Error ? err.message : "Gagal mengekspor data.");
+    } finally {
+      setMengekspor(false);
+    }
+  };
 
   // Dihitung ulang hanya jika daftar berubah
   const ringkasan = useMemo(() => hitungRingkasan(daftar), [daftar]);
@@ -36,11 +66,17 @@ export default function Index() {
     );
   }
 
+  if (error && daftar.length === 0) {
+    return <ErrorMessage pesan={error} onCobaLagi={muatUlang} />;
+  }
+
   const untung = ringkasan.selisih >= 0;
 
   return (
     <View style={styles.container}>
-      <ScrollView>
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+      >
         {/* ---------- HEADER ---------- */}
         <View style={styles.header}>
           <View style={styles.headerBaris}>
@@ -64,10 +100,18 @@ export default function Index() {
                 <Ionicons name="add" size={18} color={warna.utama} />
                 <Text style={styles.teksTombol}>Tambah</Text>
               </Pressable>
+
+              {/* Modul 4: keluar -> sesi dihapus, route guard otomatis kembali ke /login */}
+              <Pressable
+                style={[styles.tombolTambah, { marginLeft: 8, paddingHorizontal: 10 }]}
+                onPress={signOut}
+              >
+                <Ionicons name="log-out-outline" size={18} color={warna.utama} />
+              </Pressable>
             </View>
           </View>
           <Text style={styles.subJudul}>
-            Riwayat transaksi toko · {ringkasan.jumlahTransaksi} transaksi
+            {namaToko ?? user?.email ?? "Toko"} · {ringkasan.jumlahTransaksi} transaksi
           </Text>
 
           {/* ---------- RINGKASAN ---------- */}
@@ -105,7 +149,23 @@ export default function Index() {
 
         {/* ---------- FILTER + DAFTAR TRANSAKSI ---------- */}
         <View style={styles.isi}>
-          <Text style={styles.judulBagian}>Riwayat Transaksi</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Text style={styles.judulBagian}>Riwayat Transaksi</Text>
+            {/* Modul 5: ekspor CSV (expo-file-system + expo-sharing) */}
+            <Pressable
+              style={[styles.chip, { flexDirection: "row", alignItems: "center", marginTop: 12 }]}
+              onPress={handleEkspor}
+              disabled={mengekspor}
+            >
+              {mengekspor ? (
+                <ActivityIndicator size="small" color={warna.utama} />
+              ) : (
+                <Ionicons name="download-outline" size={14} color={warna.utama} />
+              )}
+              <Text style={[styles.teksChip, { marginLeft: 4 }]}>Ekspor CSV</Text>
+            </Pressable>
+          </View>
+          {pesanEkspor !== "" && <Text style={styles.pesanError}>{pesanEkspor}</Text>}
 
           <View style={styles.filterBaris}>
             {OPSI_FILTER.map((opsi) => (

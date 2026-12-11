@@ -13,6 +13,11 @@ export function formatRupiah(angka: number): string {
   return "Rp" + angka.toLocaleString("id-ID");
 }
 
+// Kode pendek untuk tampilan: id uuid dari database -> "TRX-1A2B3C"
+export function kodeTransaksi(id: string): string {
+  return id.startsWith("TRX-") ? id : "TRX-" + id.slice(0, 6).toUpperCase();
+}
+
 // Function dengan array + index: "2026-10-09" -> "9 Okt 2026"
 export function formatTanggal(tanggal: string): string {
   const namaBulan: string[] = [
